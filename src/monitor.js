@@ -135,6 +135,7 @@ export function startMonitor() {
   console.log('🔍 Monitoring Base for new token deployments...');
 
   client.watchBlocks({
+  includeTransactions: true,
     onBlock: async (block) => {
       if (!block.transactions?.length) return;
 
