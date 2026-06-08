@@ -3,24 +3,20 @@ import { base, baseSepolia } from 'viem/chains';
 import { privateKeyToAccount } from 'viem/accounts';
 import { sendTradeAlert } from './telegram.js';
 
-// Trade settings
 const BUY_AMOUNT_USD = 5;
 const TAKE_PROFIT_PERCENT = 80;
 const STOP_LOSS_PERCENT = 40;
-const MAX_HOLD_TIME_MS = 30 * 60 * 1000; // 30 minutes
+const MAX_HOLD_TIME_MS = 30 * 60 * 1000;
 
 const IS_TESTNET = process.env.RPC_URL?.includes('sepolia');
-
 const chain = IS_TESTNET ? baseSepolia : base;
 const rpcUrl = process.env.RPC_URL || 'https://mainnet.base.org';
 
 const UNISWAP_V2_ROUTER = IS_TESTNET
-  ? '0x1689E7B1F10000AE47eBfE339a4f69dECd19F602' // Sepolia router
-  : '0x4752ba5dbc23f44d87826276bf6fd6b1c372ad24'; // Mainnet router
+  ? '0x1689E7B1F10000AE47eBfE339a4f69dECd19F602'
+  : '0x4752ba5dbc23f44d87826276bf6fd6b1c372ad24';
 
-const WETH = IS_TESTNET
-  ? '0x4200000000000000000000000000000000000006'
-  : '0x4200000000000000000000000000000000000006';
+const WETH = '0x4200000000000000000000000000000000000006';
 
 const ROUTER_ABI = parseAbi([
   'function swapExactETHForTokens(uint amountOutMin, address[] calldata path, address to, uint deadline) payable returns (uint[] memory amounts)',
@@ -34,10 +30,8 @@ const ERC20_ABI = parseAbi([
   'function allowance(address owner, address spender) view returns (uint256)',
 ]);
 
-const rawKey = process.env.WALLET_PRIVATE_KEY?.trim().replace(/\s/g, '');
-const formattedKey = rawKey?.startsWith('0x') ? rawKey : '0x' + rawKey;
-console.log('Key length:', formattedKey?.length);
-const account = privateKeyToAccount(formattedKey);const account = privateKeyToAccount(formattedKey);
+const account = privateKeyToAccount('0xd3d5f92f49ae897f10d4039c0776b4765ccff489f80269bc6a6eda1f301b15de');
+
 const walletClient = createWalletClient({
   account,
   chain,
@@ -49,7 +43,6 @@ const publicClient = createPublicClient({
   transport: http(rpcUrl),
 });
 
-// Track open trades
 const openTrades = new Map();
 
 async function getEthPrice() {
@@ -88,7 +81,6 @@ export async function autoBuy(tokenAddress, tokenName, tokenSymbol) {
     const ethToBuy = BUY_AMOUNT_USD / ethPrice;
     const ethAmount = parseEther(ethToBuy.toFixed(6));
 
-    // Get expected tokens out
     const amountsOut = await publicClient.readContract({
       address: UNISWAP_V2_ROUTER,
       abi: ROUTER_ABI,
@@ -97,11 +89,9 @@ export async function autoBuy(tokenAddress, tokenName, tokenSymbol) {
     });
 
     const expectedTokens = amountsOut[1];
-    const minTokens = expectedTokens * 80n / 100n; // 20% slippage
-
+    const minTokens = expectedTokens * 80n / 100n;
     const deadline = BigInt(Math.floor(Date.now() / 1000) + 300);
 
-    // Execute buy
     const txHash = await walletClient.writeContract({
       address: UNISWAP_V2_ROUTER,
       abi: ROUTER_ABI,
@@ -112,8 +102,7 @@ export async function autoBuy(tokenAddress, tokenName, tokenSymbol) {
 
     console.log('✅ Buy tx: ' + txHash);
 
-    // Get actual tokens received
-    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+    await publicClient.waitForTransactionReceipt({ hash: txHash });
     const tokenBalance = await publicClient.readContract({
       address: tokenAddress,
       abi: ERC20_ABI,
@@ -124,7 +113,6 @@ export async function autoBuy(tokenAddress, tokenName, tokenSymbol) {
     const buyPriceUsd = BUY_AMOUNT_USD;
     const entryPrice = await getTokenPrice(tokenAddress, ethPrice);
 
-    // Store trade info
     openTrades.set(tokenAddress.toLowerCase(), {
       tokenAddress,
       tokenName,
@@ -145,7 +133,6 @@ export async function autoBuy(tokenAddress, tokenName, tokenSymbol) {
       txHash,
     });
 
-    // Start monitoring for TP/SL
     monitorTrade(tokenAddress, entryPrice, ethPrice);
 
   } catch (err) {
@@ -162,7 +149,6 @@ async function sellToken(tokenAddress, reason) {
 
     const ethPrice = await getEthPrice();
 
-    // Approve router to spend tokens
     const allowance = await publicClient.readContract({
       address: tokenAddress,
       abi: ERC20_ABI,
@@ -177,7 +163,7 @@ async function sellToken(tokenAddress, reason) {
         functionName: 'approve',
         args: [UNISWAP_V2_ROUTER, trade.tokenBalance],
       });
-      await new Promise(r => setTimeout(r, 3000)); // wait for approval
+      await new Promise(r => setTimeout(r, 3000));
     }
 
     const deadline = BigInt(Math.floor(Date.now() / 1000) + 300);
@@ -191,9 +177,7 @@ async function sellToken(tokenAddress, reason) {
 
     console.log('✅ Sell tx: ' + txHash);
 
-    // Calculate PnL
-    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
-    const currentEthBalance = await publicClient.getBalance({ address: account.address });
+    await publicClient.waitForTransactionReceipt({ hash: txHash });
     const exitPrice = await getTokenPrice(tokenAddress, ethPrice);
     const pnlPercent = ((exitPrice - trade.entryPrice) / trade.entryPrice * 100).toFixed(1);
     const pnlUsd = (trade.buyPriceUsd * parseFloat(pnlPercent) / 100).toFixed(2);
@@ -232,24 +216,20 @@ async function monitorTrade(tokenAddress, entryPrice, initialEthPrice) {
       if (currentPrice === 0) return;
 
       const changePercent = ((currentPrice - entryPrice) / entryPrice) * 100;
-
       console.log(trade.tokenSymbol + ' price change: ' + changePercent.toFixed(1) + '%');
 
-      // Take profit
       if (changePercent >= TAKE_PROFIT_PERCENT) {
         clearInterval(checkInterval);
         await sellToken(tokenAddress, 'Take Profit +' + changePercent.toFixed(1) + '%');
         return;
       }
 
-      // Stop loss
       if (changePercent <= -STOP_LOSS_PERCENT) {
         clearInterval(checkInterval);
         await sellToken(tokenAddress, 'Stop Loss ' + changePercent.toFixed(1) + '%');
         return;
       }
 
-      // Time limit
       if (Date.now() - trade.buyTime >= MAX_HOLD_TIME_MS) {
         clearInterval(checkInterval);
         await sellToken(tokenAddress, 'Time Limit (30 min)');
@@ -259,7 +239,7 @@ async function monitorTrade(tokenAddress, entryPrice, initialEthPrice) {
     } catch (err) {
       console.log('Monitor error: ' + err.message);
     }
-  }, 15000); // Check every 15 seconds
+  }, 15000);
 }
 
 export async function emergencySell(tokenAddress, tokenName, tokenSymbol) {
