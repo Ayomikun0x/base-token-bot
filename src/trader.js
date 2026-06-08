@@ -36,8 +36,8 @@ const ERC20_ABI = parseAbi([
 
 const rawKey = process.env.WALLET_PRIVATE_KEY?.trim().replace(/\s/g, '');
 const formattedKey = rawKey?.startsWith('0x') ? rawKey : '0x' + rawKey;
-console.log('Key length:', formattedKey?.length, 'Key preview:', formattedKey?.substring(0, 6));
-const account = privateKeyToAccount(formattedKey);
+console.log('Key length:', formattedKey?.length);
+const account = privateKeyToAccount(formattedKey);const account = privateKeyToAccount(formattedKey);
 const walletClient = createWalletClient({
   account,
   chain,
